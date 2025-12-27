@@ -1,0 +1,25 @@
+[project]
+name = "invest-backend"
+version = "0.1.0"
+description = "MVP China stock analysis backend (FastAPI + Postgres)"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "pydantic>=2.9",
+  "python-dotenv>=1.0",
+  "pandas>=2.2",
+  "akshare>=1.14",
+  "baostock>=0.8",
+]
+
+[tool.uvicorn]
+factory = false
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

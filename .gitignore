@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.pyo
+*.so
+
+.venv/
+venv/
+ENV/
+
+*.egg-info/
+.eggs/
+dist/
+build/
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local/runtime artifacts
+.pids/
+
+# Env / secrets (additional safety; backend has its own .gitignore too)
+.env
+*.env
+backend/.env
+backend/invest_db_credentials.txt
+
+# Node
+node_modules/
+dist/
+
+# Editors/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
