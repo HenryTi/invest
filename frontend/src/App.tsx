@@ -3,6 +3,7 @@ import './App.css'
 import { Home } from './pages/Home'
 import { SmaPage } from './pages/SmaPage'
 import { DataManagementPage } from './pages/DataManagementPage'
+import { DataExplorerPage } from './pages/DataExplorerPage'
 
 function App() {
   return (
@@ -13,6 +14,7 @@ function App() {
           <Link to="/">Home</Link>
           <Link to="/sma">SMA</Link>
           <Link to="/data">Data</Link>
+          <Link to="/data/explorer">Data Explorer</Link>
         </nav>
       </header>
 
@@ -20,6 +22,7 @@ function App() {
         <Route path="/" element={<Home />} />
         <Route path="/sma" element={<SmaPage />} />
         <Route path="/data" element={<DataManagementPage />} />
+        <Route path="/data/explorer" element={<DataExplorerPage />} />
       </Routes>
     </div>
   )

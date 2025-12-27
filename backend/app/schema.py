@@ -86,3 +86,47 @@ class IngestionCoverageSummaryOut(BaseModel):
     has_daily: int
     has_fundamentals: int
     has_dividends: int
+
+
+class AdminBootstrapOut(BaseModel):
+    settings: IngestionSettingsOut
+    runs: list[IngestionRunOut]
+    coverage_summary: list[IngestionCoverageSummaryOut]
+
+
+class MarketOut(BaseModel):
+    market: str
+
+
+class BoardOut(BaseModel):
+    board: str
+    count: int
+
+
+class StockOut(BaseModel):
+    instrument_id: int
+    market: str
+    exchange: str
+    symbol: str
+    ts_code: str | None = None
+    name: str | None = None
+
+
+class DailyBarRawOut(BaseModel):
+    trade_date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float | None = None
+    turnover: float | None = None
+
+
+class StockHistoryOut(BaseModel):
+    instrument_id: int
+    rows: list[DailyBarRawOut]
+
+
+class DataExplorerBootstrapOut(BaseModel):
+    markets: list[MarketOut]
+    boards: list[BoardOut]

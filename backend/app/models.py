@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -48,6 +48,19 @@ class Instrument(Base):
 
 Index("ix_instruments_market_exchange_symbol", Instrument.market, Instrument.exchange, Instrument.symbol, unique=True)
 Index("ix_instruments_ts_code", Instrument.ts_code, unique=False)
+
+
+class TargetSetMember(Base):
+    __tablename__ = "target_set_members"
+
+    # Small dimension table: which ts_codes belong to which target_set.
+    # Stored in DB so aggregation queries can be done fully server-side.
+    target_set: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ts_code: Mapped[str] = mapped_column(String(16), primary_key=True)
+
+
+Index("ix_target_set_members_set", TargetSetMember.target_set)
+Index("ix_target_set_members_ts_code", TargetSetMember.ts_code)
 
 
 class DailyBarRaw(Base):
@@ -216,3 +229,38 @@ class IngestionRunItem(Base):
 
 Index("ix_ingestion_run_items_run", IngestionRunItem.run_id)
 Index("ix_ingestion_run_items_ts_code", IngestionRunItem.ts_code)
+
+
+class AdminCache(Base):
+    __tablename__ = "admin_cache"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=False), nullable=False)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+Index("ix_admin_cache_updated_at", AdminCache.updated_at)
+
+
+class CnBoard(Base):
+    __tablename__ = "cn_boards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+
+    # Dimension table for CN market boards (e.g. industry / concept). This is distinct from
+    # the existing "board" classification used for SH_MAIN / SZ_MAIN / STAR / CHINEXT.
+    market: Mapped[str] = mapped_column(String(8), nullable=False, default="CN")
+    board_type: Mapped[str] = mapped_column(String(16), nullable=False, default="industry")
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+
+    # Optional provider code/id (depends on source)
+    code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="akshare_em")
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=False), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+Index("ux_cn_boards_market_type_name", CnBoard.market, CnBoard.board_type, CnBoard.name, unique=True)
+Index("ix_cn_boards_type", CnBoard.board_type)
+Index("ix_cn_boards_updated_at", CnBoard.updated_at)

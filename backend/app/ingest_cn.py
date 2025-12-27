@@ -56,9 +56,54 @@ def upsert_daily_bars_raw(session, *, instrument_id: int, df: pd.DataFrame, sour
     if df.empty:
         return 0
 
+    df = df.copy()
+    df = df.dropna(subset=["trade_date", "open", "high", "low", "close"])
+    if df.empty:
+        return 0
+
+    engine = session.get_bind()
+    if getattr(engine.dialect, "name", None) == "postgresql":
+        try:
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            records: list[dict] = []
+            for rec in df.to_dict(orient="records"):
+                records.append(
+                    {
+                        "instrument_id": instrument_id,
+                        "trade_date": rec["trade_date"],
+                        "open": float(rec["open"]),
+                        "high": float(rec["high"]),
+                        "low": float(rec["low"]),
+                        "close": float(rec["close"]),
+                        "volume": None if pd.isna(rec.get("volume")) else float(rec.get("volume")),
+                        "turnover": None if pd.isna(rec.get("amount")) else float(rec.get("amount")),
+                        "currency": "CNY",
+                        "source": source,
+                    }
+                )
+
+            stmt = pg_insert(DailyBarRaw).values(records)
+            stmt = stmt.on_conflict_do_nothing(index_elements=["instrument_id", "trade_date"])
+            result = session.execute(stmt)
+            session.commit()
+            return int(result.rowcount) if (result.rowcount is not None and result.rowcount >= 0) else 0
+        except Exception:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+
+    # Fallback: only check existing dates in the incoming range.
+    min_date = df["trade_date"].min()
+    max_date = df["trade_date"].max()
     existing_dates = set(
         session.execute(
-            select(DailyBarRaw.trade_date).where(DailyBarRaw.instrument_id == instrument_id)
+            select(DailyBarRaw.trade_date).where(
+                DailyBarRaw.instrument_id == instrument_id,
+                DailyBarRaw.trade_date >= min_date,
+                DailyBarRaw.trade_date <= max_date,
+            )
         )
         .scalars()
         .all()
@@ -128,17 +173,8 @@ def upsert_cn_fundamentals_quarterly_baostock(
             raise RuntimeError(f"baostock login failed: {lg.error_msg}")
 
     try:
-        existing_periods = set(
-            session.execute(
-                select(FundamentalsQuarterly.period_end).where(
-                    FundamentalsQuarterly.instrument_id == instrument_id
-                )
-            )
-            .scalars()
-            .all()
-        )
-
         inserted = 0
+        records: list[dict] = []
         for year, quarter in _iter_quarters(start_year, end_year):
             # Revenue / statDate / pubDate
             rs_op = bs.query_operation_data(code=bs_code, year=year, quarter=quarter)
@@ -173,8 +209,6 @@ def upsert_cn_fundamentals_quarterly_baostock(
                 continue
 
             period_end = date.fromisoformat(stat_date_str)
-            if period_end in existing_periods:
-                continue
 
             filing_date = None
             pub_date_str = str(op.get("pubDate", "")).strip()
@@ -207,22 +241,42 @@ def upsert_cn_fundamentals_quarterly_baostock(
             # BaoStock exposes share counts directly on profit_data in this version.
             shares_outstanding = _to_float(pf.get("totalShare"))
 
-            session.add(
-                FundamentalsQuarterly(
-                    instrument_id=instrument_id,
-                    period_end=period_end,
-                    filing_date=filing_date,
-                    currency="CNY",
-                    source=source,
-                    revenue=revenue,
-                    cogs=cogs,
-                    gross_profit=gross_profit,
-                    net_income=net_income,
-                    shares_outstanding=shares_outstanding,
-                )
+            records.append(
+                {
+                    "instrument_id": instrument_id,
+                    "period_end": period_end,
+                    "filing_date": filing_date,
+                    "currency": "CNY",
+                    "source": source,
+                    "revenue": revenue,
+                    "cogs": cogs,
+                    "gross_profit": gross_profit,
+                    "net_income": net_income,
+                    "shares_outstanding": shares_outstanding,
+                }
             )
-            inserted += 1
 
+        if not records:
+            return 0
+
+        engine = session.get_bind()
+        if getattr(engine.dialect, "name", None) == "postgresql":
+            try:
+                from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+                stmt = pg_insert(FundamentalsQuarterly).values(records)
+                stmt = stmt.on_conflict_do_nothing(index_elements=["instrument_id", "period_end"])
+                result = session.execute(stmt)
+                session.commit()
+                inserted = int(result.rowcount) if (result.rowcount is not None and result.rowcount >= 0) else 0
+                return inserted
+            except Exception:
+                session.rollback()
+
+        # Fallback: ORM inserts
+        for rec in records:
+            session.add(FundamentalsQuarterly(**rec))
+            inserted += 1
         session.commit()
         return inserted
     finally:
@@ -276,15 +330,7 @@ def upsert_cn_cash_dividends_akshare(
     df["除权除息日"] = pd.to_datetime(df["除权除息日"], errors="coerce").dt.date
     df["派息"] = pd.to_numeric(df["派息"], errors="coerce")
 
-    existing = set(
-        session.execute(
-            select(CashDividend.ex_date).where(CashDividend.instrument_id == instrument_id)
-        )
-        .scalars()
-        .all()
-    )
-
-    inserted = 0
+    records: list[dict] = []
     for _, row in df.iterrows():
         ex_date = row.get("除权除息日")
         cash10 = row.get("派息")
@@ -297,23 +343,59 @@ def upsert_cn_cash_dividends_akshare(
         if progress and progress not in {"实施", "实施方案"}:
             # prefer implemented events
             continue
-        if ex_date in existing:
-            continue
 
         cash_per_share = float(cash10) / 10.0
         declared_date = row.get("公告日期")
 
-        session.add(
-            CashDividend(
-                instrument_id=instrument_id,
-                declared_date=declared_date if declared_date is not None and not pd.isna(declared_date) else None,
-                ex_date=ex_date,
-                pay_date=None,
-                cash_dividend_per_share=cash_per_share,
-                currency="CNY",
-                source=source,
+        records.append(
+            {
+                "instrument_id": instrument_id,
+                "declared_date": declared_date if declared_date is not None and not pd.isna(declared_date) else None,
+                "ex_date": ex_date,
+                "pay_date": None,
+                "cash_dividend_per_share": cash_per_share,
+                "currency": "CNY",
+                "source": source,
+            }
+        )
+
+    if not records:
+        return 0
+
+    engine = session.get_bind()
+    if getattr(engine.dialect, "name", None) == "postgresql":
+        try:
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            stmt = pg_insert(CashDividend).values(records)
+            stmt = stmt.on_conflict_do_nothing(index_elements=["instrument_id", "ex_date"])
+            result = session.execute(stmt)
+            session.commit()
+            return int(result.rowcount) if (result.rowcount is not None and result.rowcount >= 0) else 0
+        except Exception:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+
+    # Fallback: one targeted read for existing keys, then insert only missing.
+    ex_dates = sorted({r["ex_date"] for r in records if r.get("ex_date") is not None})
+    existing = set(
+        session.execute(
+            select(CashDividend.ex_date).where(
+                CashDividend.instrument_id == instrument_id,
+                CashDividend.ex_date.in_(ex_dates),
             )
         )
+        .scalars()
+        .all()
+    )
+
+    inserted = 0
+    for rec in records:
+        if rec["ex_date"] in existing:
+            continue
+        session.add(CashDividend(**rec))
         inserted += 1
 
     session.commit()

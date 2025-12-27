@@ -33,6 +33,12 @@ type CoverageSummaryRow = {
   has_dividends: number
 }
 
+type AdminBootstrap = {
+  settings: IngestionSettings
+  runs: IngestionRun[]
+  coverage_summary: CoverageSummaryRow[]
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -71,14 +77,11 @@ export function DataManagementPage() {
     setError(null)
     setMessage(null)
     try {
-      const [s, r, c] = await Promise.all([
-        fetchJson<IngestionSettings>('/api/admin/ingestion/settings'),
-        fetchJson<IngestionRun[]>('/api/admin/ingestion/runs?limit=20'),
-        fetchJson<CoverageSummaryRow[]>('/api/admin/ingestion/coverage/summary'),
-      ])
+      const boot = await fetchJson<AdminBootstrap>('/api/admin/ingestion/bootstrap?limit=20')
+      const s = boot.settings
       setSettings(s)
-      setRuns(r)
-      setCoverageSummary(c)
+      setRuns(boot.runs)
+      setCoverageSummary(boot.coverage_summary)
 
       setTargetSet(s.target_set)
       setScheduleTime(s.schedule_time)
